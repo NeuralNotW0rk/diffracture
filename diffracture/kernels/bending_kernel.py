@@ -56,8 +56,13 @@ class BendingKernel(Kernel):
         cluster = element.metadata.get("cluster")
         cluster_map = element.metadata.get("cluster_map")
         
-        # Resolve indices dynamically if cluster and map are provided and indices is empty
-        if (indices is None or len(indices) == 0) and cluster is not None and cluster_map is not None:
+        # Resolve indices from the cluster map when a cluster is targeted and no explicit indices are given
+        if (indices is None or len(indices) == 0) and cluster is not None:
+            if cluster_map is None:
+                raise ValueError(
+                    f"Element '{element.address}' targets cluster {cluster!r} but has no cluster map. "
+                    "Create the grating with feature clustering to target clusters."
+                )
             resolved = []
             try:
                 target_cluster = int(cluster)
@@ -72,10 +77,17 @@ class BendingKernel(Kernel):
                     curr_cluster = item_cluster
                 if curr_cluster == target_cluster:
                     resolved.append(item.get("feature_index"))
+            if not resolved:
+                # An empty cluster must not fall through to bending every channel
+                found = sorted({str(item.get("cluster_index")) for item in cluster_map})
+                raise ValueError(
+                    f"Cluster {cluster!r} on element '{element.address}' contains no channels. "
+                    f"Clusters in its map: {', '.join(found) or 'none'}."
+                )
             indices = resolved
 
         if indices is None or len(indices) == 0:
-            # Fallback: Apply to all channels along the resolved channel axis
+            # No explicit indices and no cluster targeted: the element applies to every channel
             indices = list(range(x.size(channel_dim)))
         return torch.tensor(indices, dtype=torch.long, device=x.device)
 
