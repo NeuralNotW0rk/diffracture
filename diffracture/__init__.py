@@ -10,7 +10,7 @@ from pathlib import Path
 from .registry import get_element, get_kernel, get_injector
 
 # Main high-level API classes
-from .topology.grating import Grating
+from .topology.grating import Grating, IncompatibleGratingError
 from .actant import Actant
 
 # Auto-discover and import all modules in the package to trigger @register decorators

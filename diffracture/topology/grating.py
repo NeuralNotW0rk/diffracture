@@ -6,6 +6,18 @@ from safetensors.torch import save_file
 from pathlib import Path
 from ..registry import get_element, get_kernel
 
+class IncompatibleGratingError(ValueError):
+    """A grating has elements that don't fit the model it is meant for. `problems` describes each one."""
+    MAX_LISTED = 10
+
+    def __init__(self, problems: list[str], name: str = "Grating"):
+        self.problems = problems
+        listed = [f"- {p}" for p in problems[:self.MAX_LISTED]]
+        if len(problems) > self.MAX_LISTED:
+            listed.append(f"- ...and {len(problems) - self.MAX_LISTED} more")
+        super().__init__("\n".join([f"{name} doesn't fit this model:", *listed]))
+
+
 class Grating(nn.Module):
     """
     A central container for Elements and Kernels.
@@ -55,6 +67,24 @@ class Grating(nn.Module):
             return self.kernels[name]
         except KeyError:
             raise KeyError(f"Kernel '{name}' not found in Grating cache or global registry.")
+
+    def find_incompatibilities(self, model: nn.Module) -> list[str]:
+        """
+        Describes every element that doesn't fit the model: its address names no layer, the layer lacks
+        the parameter it adapts, or the sizes differ. Empty when the whole grating fits. The model is
+        only inspected, so this is safe to call before activating.
+        """
+        problems = []
+        for element in self._nodes:
+            try:
+                module = model.get_submodule(element.address)
+            except AttributeError:
+                problems.append(f"{element.address} [{element.kernel_type}]: the model has no such layer")
+                continue
+            mismatch = self.get_kernel(element.kernel_type).find_mismatch(module, element)
+            if mismatch:
+                problems.append(f"{element.address} [{element.kernel_type}]: {mismatch}")
+        return problems
 
     def save(self, path: str, topology_path: str = None):
         """Saves a Grating to a safetensors file with embedded topology metadata.

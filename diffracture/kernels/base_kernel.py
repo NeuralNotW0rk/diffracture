@@ -39,6 +39,13 @@ class Kernel:
         """
         return False
 
+    def find_mismatch(self, original_module: nn.Module, element: Element) -> str | None:
+        """
+        Describes why the element doesn't fit this module (e.g. it was made for a layer of another
+        size), or returns None if nothing rules it out. Reads shapes only; nothing is computed.
+        """
+        return None
+
     def compute_delta(self, element: Element) -> Tensor:
         """Required for the DirectInjector / merging logic."""
         raise NotImplementedError

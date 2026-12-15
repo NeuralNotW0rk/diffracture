@@ -23,6 +23,24 @@ class BendingKernel(Kernel):
         # Activation transforms can theoretically run on any layer that produces output activations.
         return True
 
+    def find_mismatch(self, original_module: nn.Module, element) -> str | None:
+        """A bend fits any layer, unless it targets channels the layer doesn't have."""
+        if isinstance(original_module, nn.Linear):
+            channels = original_module.out_features
+        elif isinstance(original_module, (nn.Conv1d, nn.Conv2d, nn.Conv3d)):
+            channels = original_module.out_channels
+        else:
+            # StyleGAN-style convolutions name it out_channel; other layers don't declare a channel count
+            channels = getattr(original_module, "out_channel", None)
+        if not isinstance(channels, int):
+            return None
+
+        targeted = list(element.metadata.get("indices") or [])
+        targeted += [item["feature_index"] for item in element.metadata.get("cluster_map") or []]
+        if targeted and max(targeted) >= channels:
+            return f"it targets channel {max(targeted)}, but the layer has {channels} (numbered from 0)"
+        return None
+
     def _get_channel_dim(self, x: Tensor, original_module: nn.Module) -> int:
         if isinstance(original_module, nn.Linear):
             return x.ndim - 1

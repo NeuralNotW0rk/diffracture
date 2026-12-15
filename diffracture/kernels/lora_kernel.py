@@ -1,3 +1,5 @@
+import math
+
 import torch.nn as nn
 import torch.nn.functional as F
 from torch import Tensor
@@ -62,6 +64,31 @@ def has_lora_activation_path(original_module: nn.Module, element) -> bool:
     return layout.is_standard(original_module.weight.dim())
 
 
+def find_lora_mismatch(original_module: nn.Module, element) -> str | None:
+    """Compares the element's factors with the weight they adapt (see Kernel.find_mismatch)."""
+    param = target_param(element)
+    if not has_lora_weight_target(original_module, element):
+        return f"the layer ({type(original_module).__name__}) has no '{param}' matrix to adapt"
+
+    shape = tuple(getattr(original_module, param).shape)
+    try:
+        out_features, in_sizes = WeightLayout.from_metadata(element.metadata.get("layout")).split_shape(shape)
+    except ValueError as e:
+        return str(e)
+
+    lora_in = tuple(element.params["lora_down"].shape[1:])
+    lora_out = element.params["lora_up"].size(0)
+    # The activation path convolves with lora_down, so its kernel dims must match one by one. The weight
+    # path folds the factors into a matrix, where only the total size counts
+    if has_lora_activation_path(original_module, element):
+        fits = lora_in == in_sizes
+    else:
+        fits = math.prod(lora_in) == math.prod(in_sizes)
+    if lora_out != out_features or not fits:
+        return f"it fits a weight of shape {(lora_out, *lora_in)}, but the layer's '{param}' is {shape}"
+    return None
+
+
 @register_kernel("lora")
 class LoRAKernel(Kernel):
     """
@@ -83,6 +110,9 @@ class LoRAKernel(Kernel):
 
     def supports_weights(self, original_module: nn.Module, element) -> bool:
         return has_lora_weight_target(original_module, element)
+
+    def find_mismatch(self, original_module: nn.Module, element) -> str | None:
+        return find_lora_mismatch(original_module, element)
 
     def forward_delta(self, x: Tensor, base_output: Tensor, element, original_module) -> Tensor:
         """Computes the activation delta without triggering original_module."""

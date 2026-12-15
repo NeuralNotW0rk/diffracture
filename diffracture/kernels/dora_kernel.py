@@ -9,6 +9,7 @@ from .lora_kernel import (
     lora_delta_matrix,
     has_lora_activation_path,
     has_lora_weight_target,
+    find_lora_mismatch,
 )
 from ..topology.layout import WeightLayout
 
@@ -33,6 +34,10 @@ class DoRAKernel(Kernel):
 
     def supports_weights(self, original_module: nn.Module, element) -> bool:
         return has_lora_weight_target(original_module, element)
+
+    def find_mismatch(self, original_module: nn.Module, element) -> str | None:
+        # The magnitude vector is sized with lora_up, so checking the factors covers it
+        return find_lora_mismatch(original_module, element)
 
     def forward_delta(self, x: Tensor, base_output: Tensor, element, original_module) -> Tensor:
         """
