@@ -16,11 +16,17 @@ class Actant:
         injector_cls = get_injector(injection_strategy)
         injector = injector_cls()
         
-        # Modification
-        injector.inject(self.model, grating)
-        
-        # Prepare for divergence
-        injector.on_inject(self.model)
+        try:
+            # Modification
+            injector.inject(self.model, grating)
+            
+            # Prepare for divergence
+            injector.on_inject(self.model)
+        except Exception:
+            # Elements applied before the failure would otherwise stay on the model, out of reach
+            # of deactivate(), which only knows injections that completed
+            injector.cleanup(self.model)
+            raise
         
         self.active_injections.append((injector, grating))
 

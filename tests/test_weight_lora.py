@@ -261,5 +261,66 @@ class TestWeightSpaceLoRA(unittest.TestCase):
         actant.deactivate()
 
 
+class TestFailedActivation(unittest.TestCase):
+    """A grating that fails partway through activation must leave no trace on the model."""
+    def setUp(self):
+        torch.manual_seed(0)
+        self.x = torch.randn(2, 8)
+
+    def assert_rolled_back(self, model, grating, strategy):
+        base = model(self.x).detach().clone()
+        modules = dict(model.named_modules())
+        actant = Actant(model)
+        with self.assertRaises(Exception):
+            actant.activate(grating, injection_strategy=strategy)
+
+        self.assertEqual(actant.active_injections, [])
+        self.assertEqual(dict(model.named_modules()), modules)
+        self.assertFalse(any(m._forward_hooks for m in model.modules()))
+        self.assertTrue(torch.equal(model(self.x), base))
+
+    def mismatched_grating(self):
+        good = LoRAElement("0", rank=2, alpha=2.0, in_features=8, out_features=8)
+        bad = LoRAElement("1", rank=2, alpha=2.0, in_features=16, out_features=8)
+        randomize_factors(good)
+        randomize_factors(bad)
+        return lora_grating(good, bad)
+
+    def test_hook_removes_earlier_hooks(self):
+        # The second layer takes the weight path, where the wrong shape raises during injection
+        self.assert_rolled_back(nn.Sequential(nn.Linear(8, 8), EqualLinear(8, 8)), self.mismatched_grating(), "hook")
+
+    def test_parametrize_removes_earlier_parametrizations(self):
+        self.assert_rolled_back(nn.Sequential(nn.Linear(8, 8), nn.Linear(8, 8)), self.mismatched_grating(), "parametrize")
+
+    def test_parametrize_rolls_back_a_partly_registered_module(self):
+        # The weight registers, then the wrongly shaped bias raises on the same module
+        element = LoRAElement("0", rank=2, alpha=2.0, in_features=8, out_features=8)
+        randomize_factors(element)
+        element.params["bias"] = nn.Parameter(torch.ones(3, 8))
+        self.assert_rolled_back(nn.Sequential(nn.Linear(8, 8)), lora_grating(element), "parametrize")
+
+    def test_graft_restores_earlier_modules(self):
+        grating = self.mismatched_grating()
+        grating._nodes[1].kernel_type = "unknown"
+        self.assert_rolled_back(nn.Sequential(nn.Linear(8, 8), nn.Linear(8, 8)), grating, "graft")
+
+    def test_earlier_injection_survives_a_failed_one(self):
+        model = nn.Sequential(nn.Linear(8, 8), EqualLinear(8, 8))
+        base = model(self.x).detach().clone()
+        first = LoRAElement("0", rank=2, alpha=2.0, in_features=8, out_features=8)
+        randomize_factors(first)
+        actant = Actant(model)
+        actant.activate(lora_grating(first), injection_strategy="hook")
+        bent = model(self.x).detach().clone()
+
+        with self.assertRaises(ValueError):
+            actant.activate(self.mismatched_grating(), injection_strategy="hook")
+        self.assertTrue(torch.equal(model(self.x), bent))
+
+        actant.deactivate()
+        self.assertTrue(torch.equal(model(self.x), base))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -98,14 +98,14 @@ class ParametrizeInjector(Injector):
         # Perform a dry-run to discover which parameters this Kernel updates
         deltas = kernel.compute_delta(element, original_module)
 
+        # Recorded before registering anything, so cleanup() can undo a partial failure
         parametrizations = {}
+        self._parametrized_modules[address] = {"module": original_module, "parametrizations": parametrizations, "element": element}
         for param_name in deltas.keys():
             if isinstance(getattr(original_module, param_name, None), torch.Tensor):
                 p_wrapper = DiffractureParametrization(element, kernel, original_module, param_name)
                 parametrize.register_parametrization(original_module, param_name, p_wrapper)
                 parametrizations[param_name] = p_wrapper
-
-        self._parametrized_modules[address] = {"module": original_module, "parametrizations": parametrizations, "element": element}
 
     def on_inject(self, target_model):
         # Freeze the original weights so only Elements train
